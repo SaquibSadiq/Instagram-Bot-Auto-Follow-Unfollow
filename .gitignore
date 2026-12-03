@@ -1,6 +1,6 @@
 # Chrome session & personal Instagram data
 InstaBotProfile/
-universal data/
+universal data/*.html
 
 # Auto-generated result & state files
 result-follow/

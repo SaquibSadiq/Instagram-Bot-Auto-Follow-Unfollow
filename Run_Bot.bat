@@ -34,6 +34,12 @@ if not exist "%~dp0insta_bot.py" (
     exit /b 1
 )
 
+python -c "import selenium" 2>nul
+if errorlevel 1 (
+    echo Installing missing dependencies from requirements.txt...
+    pip install -r "%~dp0requirements.txt"
+)
+
 python "%~dp0insta_bot.py"
 
 echo.

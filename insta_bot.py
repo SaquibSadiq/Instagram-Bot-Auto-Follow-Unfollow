@@ -1,3 +1,4 @@
+import glob
 import json
 import math
 import os
@@ -6,6 +7,11 @@ import time
 from datetime import datetime
 from html.parser import HTMLParser
 from urllib.parse import urlparse
+
+try:
+    import msvcrt
+except ImportError:
+    msvcrt = None
 
 from selenium import webdriver
 from selenium.webdriver.chrome.options import Options
@@ -126,25 +132,31 @@ def ensure_structure():
                 f.write(cfg["skip_header"])
 
 
-def resolve_data_file(filename):
-    """Find a data file in universal data/, accepting followers_1.html for followers.html."""
-    candidates = ("followers.html", "followers_1.html") if filename == "followers.html" else (filename,)
-    for candidate in candidates:
-        path = os.path.join(UNIVERSAL_DATA_DIR, candidate)
-        if os.path.exists(path):
-            return path
-    return None
+def resolve_data_files(filename):
+    """Find data file(s) in universal data/, merging followers.html and followers_*.html."""
+    if filename == "followers.html":
+        candidates = []
+        exact = os.path.join(UNIVERSAL_DATA_DIR, "followers.html")
+        if os.path.exists(exact):
+            candidates.append(exact)
+        numbered = sorted(glob.glob(os.path.join(UNIVERSAL_DATA_DIR, "followers_*.html")))
+        for path in numbered:
+            if path not in candidates:
+                candidates.append(path)
+        return candidates
+    path = os.path.join(UNIVERSAL_DATA_DIR, filename)
+    return [path] if os.path.exists(path) else []
 
 
 def parse_instagram_html(filename):
-    """Parse an HTML file inside universal data/ into canonical profile URLs."""
-    filepath = resolve_data_file(filename)
-    if not filepath:
+    """Parse one or more HTML files inside universal data/ into unique canonical URLs."""
+    filepaths = resolve_data_files(filename)
+    if not filepaths:
         return None
-    with open(filepath, "r", encoding="utf-8-sig", errors="ignore") as f:
-        content = f.read()
     parser = _InstaLinkParser()
-    parser.feed(content)
+    for filepath in filepaths:
+        with open(filepath, "r", encoding="utf-8-sig", errors="ignore") as f:
+            parser.feed(f.read())
     return parser.urls
 
 
@@ -443,6 +455,74 @@ def select_mode_menu(state):
 
 
 # --- SELENIUM PROFILE ACTIONS ---
+def count_today_actions(cfg):
+    """Return (today_success, today_fail) from the mode's log files."""
+    today_str = datetime.now().strftime("%Y-%m-%d")
+    today_success = 0
+    today_fail = 0
+    success_path = os.path.join(cfg["result_dir"], "success.txt")
+    failed_path = os.path.join(cfg["result_dir"], "failed.txt")
+    if os.path.exists(success_path):
+        with open(success_path, "r", encoding="utf-8-sig") as f:
+            today_success = sum(1 for line in f if line.startswith(f"[{today_str}"))
+    if os.path.exists(failed_path):
+        with open(failed_path, "r", encoding="utf-8-sig") as f:
+            today_fail = sum(1 for line in f if line.startswith(f"[{today_str}"))
+    return today_success, today_fail
+
+
+def export_preview_list(cfg, pending_profiles):
+    """Write pending target URLs to preview_targets.txt for dry-run inspection."""
+    preview_path = os.path.join(cfg["result_dir"], "preview_targets.txt")
+    with open(preview_path, "w", encoding="utf-8") as f:
+        f.write(f"# Preview of {len(pending_profiles)} pending targets ({cfg['label']})\n")
+        for url in pending_profiles:
+            f.write(f"{url}\n")
+    return preview_path
+
+
+def wait_for_login(driver, timeout_seconds=180):
+    """Wait up to timeout_seconds for login, auto-skipping if logged in or Enter is pressed."""
+    print("⏳ Checking login status... Log in to Chrome (or press Enter to start early).")
+    for remaining_sec in range(timeout_seconds, 0, -1):
+        if msvcrt and msvcrt.kbhit():
+            key = msvcrt.getch()
+            if key in (b"\r", b"\n"):
+                print("\r✅ Early start requested! Starting batch...          ")
+                return
+
+        if remaining_sec % 3 == 0:
+            try:
+                logged_in = driver.find_elements(
+                    By.XPATH,
+                    "//a[contains(@href, '/direct/inbox/')] | //svg[@aria-label='Home']",
+                )
+                if logged_in:
+                    print("\r✅ Logged-in session detected! Starting batch...     ")
+                    return
+            except Exception:
+                pass
+
+        mins, secs = divmod(remaining_sec, 60)
+        print(f"\r⏳ Login timer: {mins:02d}:{secs:02d} remaining...", end="", flush=True)
+        time.sleep(1)
+    print("\r✅ Login timer finished! Starting batch...      ")
+
+
+def is_action_blocked(driver):
+    """Detect Instagram rate-limit or action-block notices on the current page."""
+    try:
+        page_text = driver.page_source.lower()
+    except Exception:
+        return False
+    block_phrases = (
+        "try again later",
+        "action blocked",
+        "we restrict certain activity",
+    )
+    return any(phrase in page_text for phrase in block_phrases)
+
+
 def process_unfollow(driver):
     """Unfollow a profile on Instagram; returns 'unfollowed' or 'already_done'."""
     action_btn = WebDriverWait(driver, 10).until(
@@ -570,6 +650,29 @@ def run_bot_mode(mode_key, state):
         print("🆕 No previous logs found. Starting a fresh run!")
         print("=" * 54)
 
+    today_s, today_f = count_today_actions(cfg)
+    today_total = today_s + today_f
+    if today_total >= DEFAULT_BATCH_SIZE:
+        print(
+            f"⚠️  SAFETY WARNING: You have already processed {today_total} profiles today "
+            f"(recommended limit: {DEFAULT_BATCH_SIZE}/day)."
+        )
+        if input("Continue anyway? (y/n): ").strip().lower() != "y":
+            print("Returning to hub to keep your account safe...")
+            return
+
+    if input("Export a preview list of pending targets before starting? (y/n): ").strip().lower() == "y":
+        preview_list = [
+            u for u in all_profiles
+            if (u in failed_urls and u not in success_urls and u not in skip_urls)
+            or (retry_choice != "y" and u not in processed_urls and u not in skip_urls)
+        ]
+        preview_path = export_preview_list(cfg, preview_list)
+        print(f"📄 Exported {len(preview_list)} targets to: {preview_path}")
+        if input("Proceed with the live batch now? (y/n): ").strip().lower() != "y":
+            print("Dry-run complete. Returning to hub...")
+            return
+
     batch_input = input(f"Batch size [Enter = {batch_size}]: ").strip()
     if batch_input.isdigit() and int(batch_input) > 0:
         batch_size = int(batch_input)
@@ -616,15 +719,11 @@ def run_bot_mode(mode_key, state):
 
         batch_success = 0
         batch_fail = 0
+        rate_limited = False
 
         try:
             driver.get("https://www.instagram.com/")
-            print("⏳ Checking login status... Please log in to Instagram in Chrome.")
-            for remaining_sec in range(180, 0, -1):
-                mins, secs = divmod(remaining_sec, 60)
-                print(f"\r⏳ Login timer: {mins:02d}:{secs:02d} remaining...", end="", flush=True)
-                time.sleep(1)
-            print("\r✅ Login timer finished! Starting batch...      ")
+            wait_for_login(driver, 180)
 
             for idx, profile in enumerate(profiles_to_process, start=1):
                 current_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -633,8 +732,18 @@ def run_bot_mode(mode_key, state):
                     driver.get(profile)
                     time.sleep(random.uniform(4.5, 8.2))
 
+                    if is_action_blocked(driver):
+                        print("\n🛑 RATE LIMIT / ACTION BLOCK DETECTED! Stopping batch safely.")
+                        rate_limited = True
+                        break
+
                     print("Checking follow status...")
                     outcome = action_fn(driver)
+
+                    if is_action_blocked(driver):
+                        print("\n🛑 RATE LIMIT / ACTION BLOCK DETECTED! Stopping batch safely.")
+                        rate_limited = True
+                        break
 
                     batch_success += 1
                     update_success_log(cfg, profile, current_time)
@@ -659,15 +768,7 @@ def run_bot_mode(mode_key, state):
             print("Closing browser...")
             driver.quit()
 
-        today_str = datetime.now().strftime("%Y-%m-%d")
-        today_success = 0
-        today_fail = 0
-        success_path = os.path.join(cfg["result_dir"], "success.txt")
-        failed_path = os.path.join(cfg["result_dir"], "failed.txt")
-        with open(success_path, "r", encoding="utf-8-sig") as f:
-            today_success = sum(1 for line in f if line.startswith(f"[{today_str}"))
-        with open(failed_path, "r", encoding="utf-8-sig") as f:
-            today_fail = sum(1 for line in f if line.startswith(f"[{today_str}"))
+        today_success, today_fail = count_today_actions(cfg)
 
         print("\n" + "=" * 54)
         print(f"📊 {cfg['label'].upper()} BATCH & DAILY SUMMARY")
@@ -681,6 +782,10 @@ def run_bot_mode(mode_key, state):
         print("-" * 54)
         print(f"🛡️ {cfg['skip_short']:<24} {ignored_count}")
         print("=" * 54)
+
+        if rate_limited:
+            print("🛑 Batch stopped early due to Instagram rate limit. Returning to hub...")
+            break
 
         next_batch = input("\n➡️ Continue to next batch? (y/n): ").strip().lower()
         if next_batch != "y":

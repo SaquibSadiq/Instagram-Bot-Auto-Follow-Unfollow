@@ -26,7 +26,7 @@ A clean, **100% path-free** Selenium automation hub for Instagram. Place this fo
    ```text
    connections/followers_and_following/
    ```
-3. Find these two files (no renaming needed—the bot accepts both `followers.html` and `followers_1.html`):
+3. Find these two files (no renaming needed—the bot accepts `followers.html`, `followers_1.html`, or multiple `followers_*.html` files):
    - `following.html`
    - `followers_1.html` (or `followers.html`)
 4. Paste both files into the **`universal data/`** folder inside this project:
@@ -49,15 +49,15 @@ A clean, **100% path-free** Selenium automation hub for Instagram. Place this fo
 ### Prerequisites
 - **Google Chrome** installed
 - **Python 3** installed and added to PATH
-- **Selenium** package installed:
+- **Selenium** package installed (or let `Run_Bot.bat` install it automatically):
   ```bash
-  pip install selenium
+  pip install -r requirements.txt
   ```
 
 ### Running the Bot
 1. Double-click **`Run_Bot.bat`** (or run `python insta_bot.py` from a terminal).
-2. `Run_Bot.bat` automatically checks and creates any missing folders/files (`universal data/`, `result-follow/`, `result-unfollow/`, and their `.txt` files) before starting.
-3. On your first run, Chrome will open using the local **`InstaBotProfile/`** folder. Log into your Instagram account during the **3-minute CLI login timer**—your session stays saved for future runs.
+2. `Run_Bot.bat` automatically checks/installs dependencies and creates any missing folders/files (`universal data/`, `result-follow/`, `result-unfollow/`, and their `.txt` files) before starting.
+3. On your first run, Chrome will open using the local **`InstaBotProfile/`** folder. Log into your Instagram account during the **3-minute Smart Login Timer** (it auto-starts as soon as your session is detected, or you can press `Enter` to start early).
 
 ---
 
@@ -83,9 +83,11 @@ A clean, **100% path-free** Selenium automation hub for Instagram. Place this fo
 - **Reset & Retry Modes**
   - If previous logs exist, you can either **resume** where you left off, **retry only failed profiles**, or **reset logs** to start fresh.
 
-- **Batching & Human-Like Delays**
+- **Batching, Safety Cap & Rate-Limit Protection**
   - Default batch size is **`30` profiles** per batch/day (customizable at each run and saved per mode).
-  - Uses randomized delays between actions and prints a **Batch & Daily Summary** at the end of every batch before asking whether to continue.
+  - **Daily Safety Cap Warning:** Warns you if you have already processed `30+` profiles today.
+  - **Action-Block Detector:** Automatically stops the batch safely if Instagram shows `"Try Again Later"` or `"Action Blocked"`.
+  - **Dry-Run Preview:** Optionally exports `preview_targets.txt` before running so you can review targets and update `whitelist.txt` / `blacklist.txt` first.
 
 ---
 
