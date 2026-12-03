@@ -63,25 +63,34 @@ A clean, **100% path-free** Selenium automation hub for Instagram. Place this fo
 
 ### Features
 
-- **Unified Hub Menu**
-  - Choose between **`[1] Follow Bot`**, **`[2] Unfollow Bot`**, or **`[Q] Quit`**.
-  - Displays live **Remaining / Done / Failed** counts for both bots and shows where you last stopped. Pressing `Enter` defaults to your last-used bot.
+- **Unified Hub Menu & Multi-Account Manager**
+  - Choose between **`[1] Follow Bot`**, **`[2] Unfollow Bot`**, **`[3] Live Scrape Followers/Following`**, **`[A] Switch / Add Account`**, or **`[Q] Quit`**.
+  - Manage multiple Instagram accounts (`default`, `work`, etc.), each with its own isolated `InstaBotProfile`, `universal data/`, and `result-*/` folders.
+  - Displays live **Remaining / Done / Failed** counts and remembers where you last stopped. Pressing `Enter` defaults to your last-used bot.
+
+- **Export-Free Live Scraper (`[3]`)**
+  - Optionally scrape your own Followers or Following list directly in Chrome without waiting for Instagram's data export ZIP.
 
 - **Unfollow Bot (Non-Followers Only or Everyone)**
   - `[1]` **Non-followers only:** Compares `following.html` against `followers.html` (`following - followers`) so it only unfollows accounts that do **not** follow you back.
   - `[2]` **Unfollow EVERYONE:** Unfollows everyone in `following.html`.
   - Remembers your last choice and always skips any usernames or URLs listed in `result-unfollow/whitelist.txt`.
 
-- **Follow Bot (Flexible Source)**
+- **Follow Bot (Flexible Source & Privacy Filter)**
   - Lets you choose in the CLI whether to follow accounts from **`followers.html`** (`[1]`) or **`following.html`** (`[2]`), and remembers your last choice.
+  - Filter targets by **All**, **Public only**, or **Private only**.
   - Skips any usernames or URLs listed in `result-follow/blacklist.txt`.
 
 - **Remembers Where You Stopped**
   - Saves your last-used mode, last processed `@username`, status, batch size, and Follow source in `bot_state.json`.
   - Every processed profile is logged immediately to `success.txt` or `failed.txt` inside `result-follow/` or `result-unfollow/`, so you can resume right where you left off—even after closing the browser or pressing `Ctrl+C`.
 
-- **Reset & Retry Modes**
-  - If previous logs exist, you can either **resume** where you left off, **retry only failed profiles**, or **reset logs** to start fresh.
+- **Stealth, Progress & Smart Retry**
+  - **Human Warm-Up & Micro-Scrolling:** Scrolls the home feed after login and briefly scrolls each profile before acting.
+  - **Browser Mode Toggle:** Run Chrome **Normal**, **Minimized**, or **Headless**.
+  - **Ghost Account Detector:** Logs `0`-post inactive accounts to `ghosts.txt`.
+  - **Live Progress Bar & ETA:** Shows completion percentage and estimated time remaining in the CLI.
+  - **Smart Retry (Exponential Backoff):** Automatically retries failed profiles at the end of a batch with increasing cooldowns.
 
 - **Batching, Safety Cap & Rate-Limit Protection**
   - Default batch size is **`30` profiles** per batch/day (customizable at each run and saved per mode).

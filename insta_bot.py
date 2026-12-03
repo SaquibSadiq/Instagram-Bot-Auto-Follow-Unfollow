@@ -24,6 +24,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 UNIVERSAL_DATA_DIR = os.path.join(BASE_DIR, "universal data")
 STATE_FILE = os.path.join(BASE_DIR, "bot_state.json")
 DEFAULT_BATCH_SIZE = 30
+ACTIVE_ACCOUNT = "default"
 
 NON_PROFILE_SLUGS = {
     "p", "reel", "reels", "stories", "explore",
@@ -109,10 +110,26 @@ def extract_handle(url):
     return "@" + url.rstrip("/").split("/")[-1]
 
 
+def set_active_account(account_name):
+    """Configure universal data, result folders, and Chrome profile for an account."""
+    global ACTIVE_ACCOUNT, UNIVERSAL_DATA_DIR
+    clean = "".join(c for c in account_name.strip() if c.isalnum() or c in ("-", "_")) or "default"
+    ACTIVE_ACCOUNT = clean
+    suffix = "" if clean == "default" else f"_{clean}"
+    UNIVERSAL_DATA_DIR = os.path.join(BASE_DIR, f"universal data{suffix}")
+    MODES["follow"]["result_dir"] = os.path.join(BASE_DIR, f"result-follow{suffix}")
+    MODES["unfollow"]["result_dir"] = os.path.join(BASE_DIR, f"result-unfollow{suffix}")
+    ensure_structure()
+
+
 def get_profile_dir():
     """Locate or create Chrome's InstaBotProfile folder relative to the project."""
-    parent_profile = os.path.join(os.path.dirname(BASE_DIR), "InstaBotProfile")
-    local_profile = os.path.join(BASE_DIR, "InstaBotProfile")
+    suffix = "" if ACTIVE_ACCOUNT == "default" else f"_{ACTIVE_ACCOUNT}"
+    folder_name = f"InstaBotProfile{suffix}"
+    local_profile = os.path.join(BASE_DIR, folder_name)
+    parent_profile = os.path.join(os.path.dirname(BASE_DIR), folder_name)
+    if os.path.exists(local_profile):
+        return local_profile
     return parent_profile if os.path.exists(parent_profile) else local_profile
 
 
@@ -410,7 +427,7 @@ def select_mode_menu(state):
         last_mode = state.get("last_mode")
 
         print("\n" + "=" * 58)
-        print("🤖 INSTAGRAM BOT HUB")
+        print(f"🤖 INSTAGRAM BOT HUB  [Account: {ACTIVE_ACCOUNT}]")
         print("=" * 58)
 
         if last_mode in MODES:
@@ -437,11 +454,13 @@ def select_mode_menu(state):
             f" [2] Unfollow Bot | Remaining: {u_rem:<10} | "
             f"Done: {unfollow_stats['success']:<4} | Failed: {unfollow_stats['failed']}"
         )
+        print(" [3] Live Scrape Followers/Following (No ZIP needed)")
+        print(" [A] Switch / Add Account")
         print(" [Q] Quit")
         print("=" * 58)
 
         default_hint = f" [Enter = {MODES[last_mode]['label']}]" if last_mode in MODES else ""
-        choice = input(f"Choose mode (1 / 2 / Q){default_hint}: ").strip().lower()
+        choice = input(f"Choose mode (1 / 2 / 3 / A / Q){default_hint}: ").strip().lower()
 
         if choice == "" and last_mode in MODES:
             return last_mode
@@ -449,9 +468,13 @@ def select_mode_menu(state):
             return "follow"
         if choice in ("2", "u", "unfollow"):
             return "unfollow"
+        if choice == "3":
+            return "scrape"
+        if choice == "a":
+            return "account"
         if choice in ("q", "quit", "exit"):
             return None
-        print("❌ Invalid choice. Enter 1, 2, or Q.")
+        print("❌ Invalid choice. Enter 1, 2, 3, A, or Q.")
 
 
 # --- SELENIUM PROFILE ACTIONS ---
@@ -521,6 +544,177 @@ def is_action_blocked(driver):
         "we restrict certain activity",
     )
     return any(phrase in page_text for phrase in block_phrases)
+
+
+def human_warmup(driver):
+    """Scroll the Instagram home feed briefly to mimic natural browsing."""
+    print("🌿 Running human warm-up on home feed...")
+    try:
+        driver.get("https://www.instagram.com/")
+        time.sleep(random.uniform(2.5, 4.0))
+        for _ in range(random.randint(2, 3)):
+            driver.execute_script(f"window.scrollBy(0, {random.randint(300, 700)});")
+            time.sleep(random.uniform(2.0, 4.0))
+    except Exception:
+        pass
+
+
+def micro_scroll_profile(driver):
+    """Slightly scroll down and pause on a profile before acting."""
+    try:
+        driver.execute_script(f"window.scrollBy(0, {random.randint(150, 380)});")
+        time.sleep(random.uniform(1.0, 2.2))
+        driver.execute_script("window.scrollTo(0, 0);")
+    except Exception:
+        pass
+
+
+def is_ghost_account(driver):
+    """Return True if the profile appears to have 0 posts."""
+    try:
+        text = driver.page_source.lower()
+        return "0 posts" in text or "no posts yet" in text
+    except Exception:
+        return False
+
+
+def log_ghost_account(cfg, profile):
+    """Record detected ghost/inactive profiles in ghosts.txt."""
+    ghost_path = os.path.join(cfg["result_dir"], "ghosts.txt")
+    existing = set()
+    if os.path.exists(ghost_path):
+        with open(ghost_path, "r", encoding="utf-8-sig") as f:
+            existing = {line.strip() for line in f}
+    if profile not in existing:
+        with open(ghost_path, "a", encoding="utf-8") as f:
+            f.write(f"{profile}\n")
+
+
+def is_private_account(driver):
+    """Return True if the profile is private."""
+    try:
+        return "this account is private" in driver.page_source.lower()
+    except Exception:
+        return False
+
+
+def print_progress_bar(current, total, start_time):
+    """Display a live CLI progress bar with percentage and ETA."""
+    pct = int((current / total) * 100) if total else 100
+    filled = int(20 * current / total) if total else 20
+    bar = "█" * filled + "░" * (20 - filled)
+    elapsed = time.time() - start_time
+    eta_sec = int((elapsed / current) * (total - current)) if current > 0 else 0
+    mins, secs = divmod(eta_sec, 60)
+    print(f"[{bar}] {pct:3d}% ({current}/{total}) | ETA: {mins:02d}:{secs:02d}")
+
+
+def scrape_live_list():
+    """Open Chrome to scrape your own followers or following list directly to HTML."""
+    print("\n" + "-" * 54)
+    print("🕷️ EXPORT-FREE LIVE SCRAPER")
+    username = input("Enter your Instagram username (without @): ").strip().lstrip("@")
+    if not username:
+        return
+    print(" [1] Scrape Followers -> followers.html")
+    print(" [2] Scrape Following -> following.html")
+    choice = input("Choose list to scrape (1 / 2): ").strip()
+    if choice == "1":
+        list_type, out_name = "followers", "followers.html"
+    elif choice == "2":
+        list_type, out_name = "following", "following.html"
+    else:
+        print("❌ Invalid choice.")
+        return
+
+    chrome_options = Options()
+    chrome_options.add_argument(f"user-data-dir={get_profile_dir()}")
+    driver = webdriver.Chrome(options=chrome_options)
+    driver.maximize_window()
+    collected = []
+    seen = set()
+
+    try:
+        driver.get("https://www.instagram.com/")
+        wait_for_login(driver, 180)
+        driver.get(f"https://www.instagram.com/{username}/")
+        time.sleep(4)
+
+        link = WebDriverWait(driver, 10).until(
+            EC.element_to_be_clickable((By.XPATH, f"//a[contains(@href, '/{list_type}')]"))
+        )
+        link.click()
+        time.sleep(3)
+
+        dialog = WebDriverWait(driver, 10).until(
+            EC.presence_of_element_located((By.XPATH, "//div[@role='dialog']"))
+        )
+        print("Scrolling modal to collect usernames (press Ctrl+C to stop early)...")
+        stale_rounds = 0
+        while stale_rounds < 5:
+            prev_count = len(collected)
+            anchors = dialog.find_elements(By.XPATH, ".//a[contains(@href, '/')]")
+            for a in anchors:
+                href = a.get_attribute("href") or ""
+                url = extract_profile_url(href)
+                if url and url not in seen and url.rstrip("/").split("/")[-1].lower() != username.lower():
+                    seen.add(url)
+                    collected.append(url)
+            driver.execute_script(
+                "arguments[0].scrollTop = arguments[0].scrollHeight;", dialog
+            )
+            time.sleep(random.uniform(1.5, 2.5))
+            stale_rounds = stale_rounds + 1 if len(collected) == prev_count else 0
+    except KeyboardInterrupt:
+        print("\n⏹️ Scraping stopped early by user.")
+    except Exception as exc:
+        print(f"❌ Scraper error: {exc}")
+    finally:
+        driver.quit()
+
+    if collected:
+        out_path = os.path.join(UNIVERSAL_DATA_DIR, out_name)
+        with open(out_path, "w", encoding="utf-8") as f:
+            f.write("<html><body>\n")
+            for url in collected:
+                handle = url.rstrip("/").split("/")[-1]
+                f.write(f'<a href="{url}">{handle}</a><br>\n')
+            f.write("</body></html>\n")
+        print(f"✅ Saved {len(collected)} profiles to {out_path}")
+    else:
+        print("⚠️ No profiles collected.")
+
+
+def switch_account_menu(state):
+    """Switch between or create named multi-account profiles."""
+    accounts = state.setdefault("accounts", ["default"])
+    if ACTIVE_ACCOUNT not in accounts:
+        accounts.append(ACTIVE_ACCOUNT)
+    print("\n" + "-" * 54)
+    print("👥 MULTI-ACCOUNT MANAGER")
+    for idx, acc in enumerate(accounts, start=1):
+        marker = " (active)" if acc == ACTIVE_ACCOUNT else ""
+        print(f" [{idx}] {acc}{marker}")
+    print(" [N] Add new account")
+    print(" [B] Back")
+    choice = input("Choose account: ").strip().lower()
+    if choice in ("b", "back", ""):
+        return
+    if choice == "n":
+        new_name = input("Enter new account name (letters/numbers/-/_): ").strip()
+        if new_name:
+            set_active_account(new_name)
+            if ACTIVE_ACCOUNT not in accounts:
+                accounts.append(ACTIVE_ACCOUNT)
+            state["active_account"] = ACTIVE_ACCOUNT
+            save_state(state)
+            print(f"✅ Switched to new account: {ACTIVE_ACCOUNT}")
+    elif choice.isdigit() and 1 <= int(choice) <= len(accounts):
+        chosen = accounts[int(choice) - 1]
+        set_active_account(chosen)
+        state["active_account"] = ACTIVE_ACCOUNT
+        save_state(state)
+        print(f"✅ Switched to account: {ACTIVE_ACCOUNT}")
 
 
 def process_unfollow(driver):
@@ -673,6 +867,18 @@ def run_bot_mode(mode_key, state):
             print("Dry-run complete. Returning to hub...")
             return
 
+    privacy_filter = "all"
+    if mode_key == "follow":
+        print("Account filter: [1] All  [2] Public only  [3] Private only [Enter = All]")
+        pf_choice = input("Choose filter (1 / 2 / 3): ").strip()
+        if pf_choice == "2":
+            privacy_filter = "public"
+        elif pf_choice == "3":
+            privacy_filter = "private"
+
+    print("Browser mode: [1] Normal  [2] Minimized  [3] Headless [Enter = Normal]")
+    bm_choice = input("Choose browser mode (1 / 2 / 3): ").strip()
+
     batch_input = input(f"Batch size [Enter = {batch_size}]: ").strip()
     if batch_input.isdigit() and int(batch_input) > 0:
         batch_size = int(batch_input)
@@ -712,22 +918,32 @@ def run_bot_mode(mode_key, state):
 
         chrome_options = Options()
         chrome_options.add_argument(f"user-data-dir={profile_dir}")
+        if bm_choice == "3":
+            chrome_options.add_argument("--headless=new")
+            chrome_options.add_argument("--window-size=1920,1080")
 
         print("Launching Sandboxed Chrome...")
         driver = webdriver.Chrome(options=chrome_options)
-        driver.maximize_window()
+        if bm_choice == "2":
+            driver.minimize_window()
+        elif bm_choice != "3":
+            driver.maximize_window()
 
         batch_success = 0
         batch_fail = 0
         rate_limited = False
+        failed_in_batch = []
+        batch_start = time.time()
 
         try:
             driver.get("https://www.instagram.com/")
             wait_for_login(driver, 180)
+            human_warmup(driver)
 
             for idx, profile in enumerate(profiles_to_process, start=1):
                 current_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
                 try:
+                    print_progress_bar(idx - 1, len(profiles_to_process), batch_start)
                     print(f"[{idx}/{len(profiles_to_process)}] Navigating to {profile}")
                     driver.get(profile)
                     time.sleep(random.uniform(4.5, 8.2))
@@ -736,6 +952,18 @@ def run_bot_mode(mode_key, state):
                         print("\n🛑 RATE LIMIT / ACTION BLOCK DETECTED! Stopping batch safely.")
                         rate_limited = True
                         break
+
+                    micro_scroll_profile(driver)
+
+                    if is_ghost_account(driver):
+                        print(f"👻 Ghost/inactive account detected (0 posts): {profile}")
+                        log_ghost_account(cfg, profile)
+
+                    if mode_key == "follow" and privacy_filter != "all":
+                        priv = is_private_account(driver)
+                        if (privacy_filter == "public" and priv) or (privacy_filter == "private" and not priv):
+                            print(f"⏩ Skipped ({privacy_filter} filter): {profile}")
+                            continue
 
                     print("Checking follow status...")
                     outcome = action_fn(driver)
@@ -759,8 +987,31 @@ def run_bot_mode(mode_key, state):
                 except Exception as exc:
                     print(f"❌ Failed on {profile} ({exc}). Logging error and skipping...")
                     batch_fail += 1
+                    failed_in_batch.append(profile)
                     update_failed_log(cfg, profile, current_time)
                     record_progress(state, mode_key, profile, "failed", batch_size, source_file)
+
+            if failed_in_batch and not rate_limited:
+                print(f"\n🔄 Smart Retry (exponential backoff) for {len(failed_in_batch)} failed profile(s)...")
+                backoff = 10
+                for profile in failed_in_batch:
+                    time.sleep(backoff)
+                    current_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                    try:
+                        driver.get(profile)
+                        time.sleep(random.uniform(4.5, 7.5))
+                        if is_action_blocked(driver):
+                            rate_limited = True
+                            break
+                        action_fn(driver)
+                        batch_success += 1
+                        batch_fail = max(0, batch_fail - 1)
+                        update_success_log(cfg, profile, current_time)
+                        record_progress(state, mode_key, profile, "success", batch_size, source_file)
+                        print(f"✅ Smart Retry succeeded: {profile}")
+                    except Exception:
+                        print(f"❌ Smart Retry failed again: {profile}")
+                        backoff = min(backoff * 2, 60)
 
         except KeyboardInterrupt:
             print("\n⏹️ Interrupted by user! Your progress up to this point is saved.")
@@ -795,14 +1046,21 @@ def run_bot_mode(mode_key, state):
 
 def main():
     """Entry point for the unified Instagram Bot Hub."""
-    ensure_structure()
     state = load_state()
+    set_active_account(state.get("active_account", "default"))
 
     while True:
         chosen_mode = select_mode_menu(state)
         if chosen_mode is None:
             print("Exiting program. See you next time!")
             break
+        if chosen_mode == "scrape":
+            scrape_live_list()
+            continue
+        if chosen_mode == "account":
+            switch_account_menu(state)
+            state = load_state()
+            continue
         run_bot_mode(chosen_mode, state)
         state = load_state()
 
