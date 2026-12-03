@@ -57,7 +57,7 @@ A clean, **100% path-free** Selenium automation hub for Instagram. Place this fo
 ### Running the Bot
 1. Double-click **`Run_Bot.bat`** (or run `python insta_bot.py` from a terminal).
 2. `Run_Bot.bat` automatically checks and creates any missing folders/files (`universal data/`, `result-follow/`, `result-unfollow/`, and their `.txt` files) before starting.
-3. On your first run, Chrome will open using the local **`InstaBotProfile/`** folder. Log into your Instagram account during the 15-second startup window—your session stays saved for future runs.
+3. On your first run, Chrome will open using the local **`InstaBotProfile/`** folder. Log into your Instagram account during the **3-minute CLI login timer**—your session stays saved for future runs.
 
 ---
 

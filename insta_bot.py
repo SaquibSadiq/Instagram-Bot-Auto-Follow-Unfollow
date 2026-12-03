@@ -619,8 +619,12 @@ def run_bot_mode(mode_key, state):
 
         try:
             driver.get("https://www.instagram.com/")
-            print("Checking login status... You have 15 seconds to verify you are logged in.")
-            time.sleep(15)
+            print("⏳ Checking login status... Please log in to Instagram in Chrome.")
+            for remaining_sec in range(180, 0, -1):
+                mins, secs = divmod(remaining_sec, 60)
+                print(f"\r⏳ Login timer: {mins:02d}:{secs:02d} remaining...", end="", flush=True)
+                time.sleep(1)
+            print("\r✅ Login timer finished! Starting batch...      ")
 
             for idx, profile in enumerate(profiles_to_process, start=1):
                 current_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
