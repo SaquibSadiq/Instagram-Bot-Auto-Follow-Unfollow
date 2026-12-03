@@ -270,8 +270,47 @@ def wait_for_html_files(required_files):
             return None
 
 
-def resolve_unfollow_targets():
-    """Return accounts in following.html that are NOT in followers.html."""
+def resolve_unfollow_targets(state):
+    """Ask CLI user to unfollow non-followers only or everyone in following.html."""
+    saved_opt = state.get("modes", {}).get("unfollow", {}).get("source_file")
+    labels = {
+        "non_followers": "Non-followers only",
+        "everyone": "Everyone in following.html",
+    }
+    default_hint = f" [Enter = {labels[saved_opt]}]" if saved_opt in labels else ""
+
+    while True:
+        print("\n" + "-" * 54)
+        print("📤 UNFOLLOW MODE SELECTION")
+        print(" [1] Unfollow only non-followers (following - followers)")
+        print(" [2] Unfollow EVERYONE (all of following.html)")
+        print(" [B] Back to main menu")
+        choice = input(f"Choose option (1 / 2 / B){default_hint}: ").strip().lower()
+
+        if choice == "" and saved_opt in labels:
+            chosen_opt = saved_opt
+            break
+        if choice == "1":
+            chosen_opt = "non_followers"
+            break
+        if choice == "2":
+            chosen_opt = "everyone"
+            break
+        if choice in ("b", "back"):
+            return None, {}
+        print("❌ Invalid choice. Enter 1, 2, or B.")
+
+    if chosen_opt == "everyone":
+        data = wait_for_html_files(["following.html"])
+        if data is None:
+            return None, {}
+        following = data["following.html"]
+        return following, {
+            "source_desc": "following.html (Unfollow everyone)",
+            "source_file": chosen_opt,
+            "following_count": len(following),
+        }
+
     data = wait_for_html_files(["followers.html", "following.html"])
     if data is None:
         return None, {}
@@ -280,6 +319,7 @@ def resolve_unfollow_targets():
     not_following_back = [u for u in following if u not in followers]
     meta = {
         "source_desc": "following.html - followers.html (Not following back)",
+        "source_file": chosen_opt,
         "following_count": len(following),
         "followers_count": len(followers),
     }
@@ -327,13 +367,17 @@ def get_mode_overview(mode_key, state):
     processed = success_urls.union(failed_urls)
 
     if mode_key == "unfollow":
-        followers = parse_instagram_html("followers.html") or []
+        unfollow_opt = state.get("modes", {}).get("unfollow", {}).get("source_file", "non_followers")
         following = parse_instagram_html("following.html") or []
-        if followers and following:
-            f_set = set(followers)
-            targets = [u for u in following if u not in f_set]
+        if unfollow_opt == "everyone":
+            targets = following
         else:
-            targets = []
+            followers = parse_instagram_html("followers.html") or []
+            if followers and following:
+                f_set = set(followers)
+                targets = [u for u in following if u not in f_set]
+            else:
+                targets = []
     else:
         src = state.get("modes", {}).get("follow", {}).get("source_file", "followers.html")
         targets = parse_instagram_html(src) or []
@@ -454,7 +498,7 @@ def run_bot_mode(mode_key, state):
     cfg = MODES[mode_key]
 
     if mode_key == "unfollow":
-        all_profiles, meta = resolve_unfollow_targets()
+        all_profiles, meta = resolve_unfollow_targets(state)
     else:
         all_profiles, meta = resolve_follow_targets(state)
 
@@ -478,7 +522,10 @@ def run_bot_mode(mode_key, state):
     print(f"📈 {cfg['label'].upper()} PROGRESS DASHBOARD")
     print(f"   Source:                   {meta['source_desc']}")
     if mode_key == "unfollow":
-        print(f"   Following / Followers:    {meta['following_count']} / {meta['followers_count']}")
+        if "followers_count" in meta:
+            print(f"   Following / Followers:    {meta['following_count']} / {meta['followers_count']}")
+        else:
+            print(f"   Total Following:          {meta['following_count']}")
     print(f"1. Total Targets Loaded:     {len(all_profiles)}")
     print(f"2. Passed till now:          {len(processed_urls)}")
     print(f"3. Remaining in active list: {remaining_count}")

@@ -67,9 +67,10 @@ A clean, **100% path-free** Selenium automation hub for Instagram. Place this fo
   - Choose between **`[1] Follow Bot`**, **`[2] Unfollow Bot`**, or **`[Q] Quit`**.
   - Displays live **Remaining / Done / Failed** counts for both bots and shows where you last stopped. Pressing `Enter` defaults to your last-used bot.
 
-- **Unfollow Bot (Non-Followers Only)**
-  - Compares `following.html` against `followers.html` (`following - followers`) so it **only** unfollows accounts that do **not** follow you back.
-  - Skips any usernames or URLs listed in `result-unfollow/whitelist.txt`.
+- **Unfollow Bot (Non-Followers Only or Everyone)**
+  - `[1]` **Non-followers only:** Compares `following.html` against `followers.html` (`following - followers`) so it only unfollows accounts that do **not** follow you back.
+  - `[2]` **Unfollow EVERYONE:** Unfollows everyone in `following.html`.
+  - Remembers your last choice and always skips any usernames or URLs listed in `result-unfollow/whitelist.txt`.
 
 - **Follow Bot (Flexible Source)**
   - Lets you choose in the CLI whether to follow accounts from **`followers.html`** (`[1]`) or **`following.html`** (`[2]`), and remembers your last choice.
