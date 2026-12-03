@@ -1,0 +1,12 @@
+# Chrome session & personal Instagram data
+InstaBotProfile/
+universal data/
+
+# Auto-generated result & state files
+result-follow/
+result-unfollow/
+bot_state.json
+
+# Python cache
+__pycache__/
+*.pyc
